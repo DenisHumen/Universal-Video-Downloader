@@ -68,9 +68,22 @@ describe('a library longer than one page', () => {
       await screen.findByText('Video 99', undefined, { timeout: 8000 })
       expect(screen.queryByText('Video 100')).toBeNull()
       expect(list.mock.lastCall?.[0]).toMatchObject({ offset: 0, limit: 100 })
-      await act(async () => reveal())
-      // The slowest build machine can take over a second to draw a hundred rows.
-      await screen.findByText('Video 199', undefined, { timeout: 8000 })
+      /*
+        Scrolled to the end until the next page shows. Once was not enough on the
+        slowest build machine: the view can make its observer again after the
+        first page, and a reveal sent to the one it replaced does nothing. A real
+        observer reports again when it starts observing; this stand-in does not,
+        so the test does it. Looked for before each reveal, so no third page is
+        asked for after the second arrives.
+      */
+      await waitFor(
+        () => {
+          if (screen.queryByText('Video 199')) return
+          act(() => reveal())
+          throw new Error('the second page is not drawn yet')
+        },
+        { timeout: 8000 }
+      )
       expect(list.mock.lastCall?.[0]).toMatchObject({ offset: 100, limit: 100 })
       expect(missing.mock.lastCall?.[0]).toContain('/v/199.mp4')
       expect(missing.mock.lastCall?.[0]).not.toContain('/v/0.mp4')
