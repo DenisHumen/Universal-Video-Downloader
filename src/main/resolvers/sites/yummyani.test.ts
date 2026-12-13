@@ -12,6 +12,7 @@ import {
   shortLivedCache,
   YUMMY_DOMAIN,
   fetchYani,
+  titlePageCandidates,
   yummyQualities,
   isSeriesTitle
 } from './yummyani'
@@ -390,18 +391,57 @@ describe('the site API address', () => {
       return '{"response":[]}'
     })
     expect(body).toBe('{"response":[]}')
-    expect(asked).toEqual(['https://old.yummyani.me/api/anime/28888/videos https://old.yummyani.me/'])
+    expect(asked).toEqual(['https://old.yummy-ani.me/api/anime/28888/videos https://old.yummy-ani.me/'])
   })
 
-  it('falls back to the old address when the new one fails, and says why when both do', async () => {
+  it('falls back to each older address in turn, and says why when all fail', async () => {
     const asked: string[] = []
-    const body = await fetchYani('search?q=x', async (url) => {
-      asked.push(url)
-      if (url.startsWith('https://old.yummyani.me/')) throw new Error('HTTP 502')
+    const body = await fetchYani('search?q=x', async (url, headers) => {
+      asked.push(`${url} ${headers.Referer}`)
+      if (url.includes('old.yummy')) throw new Error('HTTP 502')
       return 'old'
     })
     expect(body).toBe('old')
-    expect(asked).toEqual(['https://old.yummyani.me/api/search?q=x', 'https://api.yani.tv/search?q=x'])
+    expect(asked).toEqual([
+      'https://old.yummy-ani.me/api/search?q=x https://old.yummy-ani.me/',
+      'https://old.yummyani.me/api/search?q=x https://old.yummyani.me/',
+      'https://api.yani.tv/search?q=x https://old.yummyani.me/'
+    ])
     await expect(fetchYani('x', async () => Promise.reject(new Error('HTTP 502')))).rejects.toThrow('HTTP 502')
+  })
+})
+
+/*
+  December 2026: the site moved again, to yummy-ani.me with a hyphen, and a
+  title link from there was not recognised as YummyAnime at all.
+*/
+describe('the yummy-ani.me address', () => {
+  it('is recognised as YummyAnime, on any of its subdomains', () => {
+    for (const url of [
+      'https://old.yummy-ani.me/catalog/item/vo-vseoruzhii-sila-artefaktov',
+      'https://yummy-ani.me/catalog/item/vo-vseoruzhii-sila-artefaktov',
+      'https://old.yummyani.me/catalog/item/x'
+    ]) {
+      expect(YUMMY_DOMAIN.test(url)).toBe(true)
+    }
+    expect(YUMMY_DOMAIN.test('https://notyummy-ani.me.example.com/catalog/item/x')).toBe(false)
+    expect(YUMMY_DOMAIN.test('https://old.yummy-ani.me/catalog/')).toBe(false)
+  })
+
+  it('tries the same title on every address the site uses, the given one first', () => {
+    expect(titlePageCandidates('https://old.yummyani.me/catalog/item/abc?x=1')).toEqual([
+      'https://old.yummyani.me/catalog/item/abc?x=1',
+      'https://old.yummy-ani.me/catalog/item/abc?x=1'
+    ])
+    expect(titlePageCandidates('https://old.yummy-ani.me/catalog/item/abc')).toEqual([
+      'https://old.yummy-ani.me/catalog/item/abc',
+      'https://old.yummyani.me/catalog/item/abc'
+    ])
+    expect(titlePageCandidates('https://yummy-anime.ru/catalog/item/abc')).toEqual([
+      'https://yummy-anime.ru/catalog/item/abc',
+      'https://old.yummy-ani.me/catalog/item/abc',
+      'https://old.yummyani.me/catalog/item/abc'
+    ])
+    expect(titlePageCandidates('not a url')).toEqual(['not a url'])
   })
 })

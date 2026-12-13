@@ -9,23 +9,39 @@ import type { SearchResult, StreamingInfo, StreamSeason, StreamTranslator } from
   yummy-anime.ru and yani.tv are the site's old addresses. normalizeUrl moves a
   title page on either onto yummyani.me before any resolver sees it; they are
   matched here as well for a caller that skipped it, which is safe because the
-  page fetch follows the site's own redirect.
+  page fetch follows the site's own redirect. In December 2026 the site moved
+  again, to yummy-ani.me (yummy-ani.me sends people to old.yummy-ani.me), and a
+  link from there was not recognised at all.
 */
 export const YUMMY_DOMAIN =
-  /^https?:\/\/(?:[a-z0-9-]+\.)*(?:yummyani\.me|yummy-anime\.ru|yani\.tv)\/catalog\/item\//i
+  /^https?:\/\/(?:[a-z0-9-]+\.)*(?:yummy-ani\.me|yummyani\.me|yummy-anime\.ru|yani\.tv)\/catalog\/item\//i
 
-const REFERER = 'https://old.yummyani.me/'
+/**
+ * Where the site's pages live, the current address first. The site has moved
+ * twice in two months and an address it leaves may stop answering, or be
+ * blocked on a person's network while the other one works, so every request
+ * tries them in turn.
+ */
+export const YUMMY_HOSTS = ['old.yummy-ani.me', 'old.yummyani.me'] as const
+
+const REFERER = `https://${YUMMY_HOSTS[1]}/`
 
 /*
   The site's own API, by the address its pages use. In November 2026 the site
   moved its pages to old.yummyani.me/api/... and api.yani.tv began answering
   every request with 502 from its host, while the site itself kept playing:
-  every watch failed its check. The paths and answers are the same at both, so
-  the old address stays as the fallback in case the site goes back to it.
+  every watch failed its check. The paths and answers are the same at every one
+  of them, so each is tried in turn, the newest first.
 */
-export const YANI_API_BASES = ['https://old.yummyani.me/api', 'https://api.yani.tv'] as const
+export const YANI_API_BASES = [...YUMMY_HOSTS.map((h) => `https://${h}/api`), 'https://api.yani.tv'] as const
 
-/** A GET of the site's API: its current address first, the old one if that fails. */
+/** The page a request to `base` comes from, as the site's own pages send it. */
+function refererFor(base: string): string {
+  const host = new URL(base).hostname
+  return (YUMMY_HOSTS as readonly string[]).includes(host) ? `https://${host}/` : REFERER
+}
+
+/** A GET of the site's API: its current address first, then each older one. */
 export async function fetchYani(
   path: string,
   fetch: (url: string, headers: Record<string, string>) => Promise<string> = fetchText
@@ -33,7 +49,44 @@ export async function fetchYani(
   let failure: unknown
   for (const base of YANI_API_BASES) {
     try {
-      return await fetch(`${base}/${path}`, { Referer: REFERER })
+      return await fetch(`${base}/${path}`, { Referer: refererFor(base) })
+    } catch (err) {
+      failure = err
+    }
+  }
+  throw failure
+}
+
+/**
+ * The same title page on each of the site's addresses: the one the person gave
+ * first, then the rest. A link from an address that no longer answers, or that
+ * a network blocks, still finds the title.
+ */
+export function titlePageCandidates(url: string): string[] {
+  const out = [url]
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return out
+  }
+  if (!/^\/catalog\/item\//.test(parsed.pathname)) return out
+  for (const host of YUMMY_HOSTS) {
+    const other = `https://${host}${parsed.pathname}${parsed.search}`
+    if (!out.includes(other)) out.push(other)
+  }
+  return out
+}
+
+/** The title page from the first of its addresses that answers. */
+async function fetchTitlePage(
+  url: string,
+  fetch: (url: string, headers: Record<string, string>) => Promise<string> = fetchText
+): Promise<string> {
+  let failure: unknown
+  for (const candidate of titlePageCandidates(url)) {
+    try {
+      return await fetch(candidate, { Referer: refererFor(candidate) })
     } catch (err) {
       failure = err
     }
@@ -432,7 +485,7 @@ function looksLikeAWrongId(err: unknown): boolean {
 }
 
 async function resolvePage(url: string): Promise<ResolvedUrl> {
-  const page = await fetchText(url, { Referer: REFERER })
+  const page = await fetchTitlePage(url)
   const candidates = animeIdCandidates(page)
   if (!candidates.length) return { url }
 
