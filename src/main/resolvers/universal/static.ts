@@ -1,6 +1,7 @@
 import { absoluteUrl, cleanHtml, fetchText, hostOf, originOf, pick, UA } from '../http'
 import { KODIK_PLAYER } from '../sites/kodik'
 import { rank, scoreUrl, type MediaCandidate } from './candidates'
+import { readKvsPlayer } from './kvs'
 
 /**
  * A site-agnostic extractor that reads a page's HTML and pulls out every media
@@ -268,6 +269,7 @@ export function extractFromHtml(html: string, base: string): StaticScrape {
   readMicrodata(text, base, out, meta)
   readOpenGraph(text, base, out, meta)
   readVideoTags(text, base, out, meta)
+  out.push(...readKvsPlayer(text, base))
   readPlayerConfigs(text, base, out)
   readDataAttributes(text, base, out)
   readRaw(text, base, out)
@@ -359,6 +361,35 @@ async function scrapeOne(
  * Scrape a page (and one level of player iframes) for downloadable media.
  * Rejects when the page itself could not be fetched.
  */
-export function scrapeStatic(url: string, fetcher?: Fetcher): Promise<StaticScrape> {
-  return scrapeOne(url, 1, undefined, fetcher)
+export async function scrapeStatic(url: string, fetcher?: Fetcher): Promise<StaticScrape> {
+  const first = await scrapeOne(url, 1, undefined, fetcher)
+  const retry = withVideoSlash(url)
+  if (!retry || first.candidates.some((c) => c.score >= 80)) return first
+  try {
+    const second = await scrapeOne(retry, 1, undefined, fetcher)
+    return second.candidates.some((c) => c.score >= 80) ? second : first
+  } catch {
+    return first
+  }
+}
+
+/**
+ * The same video page with the trailing slash its site links to, for a
+ * `/video/<id>/<slug>` address without one.
+ *
+ * KVS sites link every video as `/video/<id>/<slug>/`, and some answer the
+ * address without the slash, as people paste it, with a different page that
+ * has no player on it at all: the scan found nothing and the video was
+ * reported as not there.
+ */
+export function withVideoSlash(url: string): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return undefined
+  }
+  if (!/^\/videos?\/\d+\/[^/]+$/i.test(parsed.pathname)) return undefined
+  parsed.pathname += '/'
+  return parsed.href
 }
