@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { join } from 'path'
 import type { AppSettings, DownloadItem } from '@shared/types'
-import { buildArgs, outputTarget, pickFinishedFile, safeName, siteFolder, titleFromFile } from './downloader'
+import { buildArgs, SCRIPT_EXTENSION_FIX, outputTarget, pickFinishedFile, safeName, siteFolder, titleFromFile } from './downloader'
 import { pageUrlOf } from '@shared/page-url'
 import { sniffUrlFor } from '../resolvers/universal'
 import { directUrlFor } from '../resolvers/universal/direct'
@@ -505,5 +505,35 @@ describe('pickFinishedFile', () => {
   it('finds audio extractions and streams kept in their own container', () => {
     expect(pickFinishedFile([at('Song.mp3'), at('Song.jpg')], 'Song')).toBe('Song.mp3')
     expect(pickFinishedFile([at('Live.ts'), at('Live.ts.part')], 'Live')).toBe('Live.ts')
+  })
+})
+
+/*
+  December 2026: every video of a KVS site was refused with "The extracted
+  extension ('php') is unusual", because its files redirect to a script. The
+  same option was run through the real engine, which then saved the mp4.
+*/
+describe('buildArgs: a file served through a script', () => {
+  const pattern = new RegExp(
+    SCRIPT_EXTENSION_FIX.slice('video:%(ext)s %(format_id)s:'.length).replace('(?P<', '(?<')
+  )
+  const ext = (seen: string): string | undefined => pattern.exec(seen)?.groups?.ext
+
+  it('takes the extension from what the server said the file is', () => {
+    expect(ext('php mp4')).toBe('mp4')
+    expect(ext('php fmp4')).toBe('mp4')
+    expect(ext('aspx webm')).toBe('webm')
+  })
+
+  it('touches neither an ordinary file nor one that is not media', () => {
+    for (const seen of ['mp4 137', 'mp4 fmp4', 'php exe', 'exe mp4', 'php html', 'php 0']) {
+      expect(ext(seen)).toBeUndefined()
+    }
+  })
+
+  it('is asked for on resolved streams only', () => {
+    const args = buildArgs(item({ referer: 'https://example.test/' }), settings(), '/tmp')
+    expect(args[args.indexOf('--parse-metadata') + 1]).toBe(SCRIPT_EXTENSION_FIX)
+    expect(buildArgs(item(), settings(), '/tmp')).not.toContain(SCRIPT_EXTENSION_FIX)
   })
 })

@@ -104,6 +104,18 @@ const WAIT_RETRY_MS = 60_000
 const LOG_TAIL_CHARS = 4000
 const DEFAULT_TEMPLATE = '%(title)s [%(id)s].%(ext)s'
 
+/*
+  A file served through a script: KVS sites redirect every video to
+  `remote_control.php?...&file=/videos/1.mp4`. The engine takes the extension
+  from the address, reads `php`, and refuses to save it "for safety reasons",
+  though the server answered `video/mp4`. The format id of such a link is that
+  answer (`mp4`, or `fmp4`), so the extension is taken from it. Only a script's
+  extension is ever replaced and only by a media one: the engine's own check
+  still stands for everything else.
+*/
+export const SCRIPT_EXTENSION_FIX =
+  'video:%(ext)s %(format_id)s:^(?:php\\d?|aspx?|jsp|cgi|html?) f?(?P<ext>mp4|m4v|webm|mov|flv|mp3|m4a)$'
+
 const items = new Map<string, DownloadItem>()
 const procs = new Map<string, ChildProcess>()
 const finalPaths = new Map<string, { path: string; priority: number }>()
@@ -689,6 +701,7 @@ export function buildArgs(
   args.push(...accessArgs(settings, cookieJar))
   args.push(...headerArgs(item.headers))
   if (item.referer) args.push('--referer', item.referer)
+  if (item.referer || item.headers) args.push('--parse-metadata', SCRIPT_EXTENSION_FIX)
   if (settings.restrictFilenames) args.push('--restrict-filenames')
   if (settings.speedLimit.trim()) args.push('--limit-rate', settings.speedLimit.trim())
   if (item.waitForVideo) args.push('--wait-for-video', WAIT_FOR_VIDEO_RANGE)
